@@ -26,8 +26,16 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, out, logs io.Writer) int {
+	if len(args) > 0 {
+		switch args[0] {
+		case "fmt":
+			return runFormat(ctx, args[1:], out, logs)
+		case "audit":
+			return runAudit(ctx, args[1:], out, logs)
+		}
+	}
 	if len(args) == 0 || args[0] != "check" {
-		if _, err := fmt.Fprintln(logs, "usage: lintyrant check [flags] [./...]   (use check -h for flags)"); err != nil {
+		if _, err := fmt.Fprintln(logs, "usage: lintyrant {check|audit|fmt} [flags] [paths...]   (use check -h for flags)"); err != nil {
 			return 2
 		}
 		if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
@@ -114,7 +122,11 @@ func render(out io.Writer, r lintyrant.Report, asJSON bool) error {
 	if r.Error != "" {
 		fmt.Fprintf(&text, "error: %s\n", r.Error)
 	}
-	fmt.Fprintf(&text, "%s: %d package variants, %d fixed, %d findings\n", []string{"PASS", "FAIL", "ERROR"}[r.ExitCode()], r.Packages, len(r.Fixed), len(r.Diagnostics))
+	count, unit := r.Packages, "package variants"
+	if r.Targets > 0 {
+		count, unit = r.Targets, "targets"
+	}
+	fmt.Fprintf(&text, "%s: %d %s, %d fixed, %d findings\n", []string{"PASS", "FAIL", "ERROR"}[r.ExitCode()], count, unit, len(r.Fixed), len(r.Diagnostics))
 	_, err := io.WriteString(out, text.String())
 	return err
 }

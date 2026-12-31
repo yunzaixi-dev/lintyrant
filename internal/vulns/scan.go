@@ -18,6 +18,7 @@ import (
 // Finding identifies a vulnerable symbol and the caller in the scanned code.
 type Finding struct {
 	ID, Message, File, Module string
+	SinkModule, Function      string
 	Line, Column              int
 }
 
@@ -183,7 +184,7 @@ func decode(r io.Reader) ([]Finding, error) {
 		if sink.Receiver != "" {
 			symbol = sink.Receiver + "." + symbol
 		}
-		finding := Finding{ID: f.OSV, Message: "calls vulnerable " + sink.Package + "." + symbol}
+		finding := Finding{ID: f.OSV, SinkModule: sink.Module, Function: sink.Function, Message: "calls vulnerable " + sink.Package + "." + symbol}
 		if f.FixedVersion != "" {
 			finding.Message += " (fixed in " + f.FixedVersion + ")"
 		}

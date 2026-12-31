@@ -40,6 +40,10 @@ func Scan(ctx context.Context, dir string, patterns, tags []string, tests bool) 
 	args = append(args, "--")
 	cmd := exec.CommandContext(ctx, tool, append(args, patterns...)...)
 	cmd.Dir = dir
+	return execute(ctx, cmd, nil)
+}
+
+func execute(ctx context.Context, cmd *exec.Cmd, required []string) ([]Finding, error) {
 	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false", "GOPACKAGESDRIVER=off")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -50,10 +54,10 @@ func Scan(ctx context.Context, dir string, patterns, tags []string, tests bool) 
 	if err != nil {
 		return nil, fmt.Errorf("golangci-lint: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	return parse(data)
+	return decode(data, required)
 }
 
-func parse(data []byte) ([]Finding, error) {
+func decode(data []byte, required []string) ([]Finding, error) {
 	var out struct {
 		Issues []struct {
 			FromLinter, Text string
@@ -62,7 +66,13 @@ func parse(data []byte) ([]Finding, error) {
 				Line, Column int
 			}
 		}
-		Report struct{ Error string }
+		Report struct {
+			Error   string
+			Linters []struct {
+				Name    string
+				Enabled bool
+			}
+		}
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, fmt.Errorf("golangci-lint JSON: %w", err)
@@ -72,6 +82,15 @@ func parse(data []byte) ([]Finding, error) {
 	}
 	if out.Issues == nil {
 		return nil, fmt.Errorf("golangci-lint JSON: missing Issues array")
+	}
+	enabled := map[string]bool{}
+	for _, l := range out.Report.Linters {
+		enabled[l.Name] = l.Enabled
+	}
+	for _, name := range required {
+		if name == "" || !enabled[name] {
+			return nil, fmt.Errorf("missing analyzer: %s", name)
+		}
 	}
 	var findings []Finding
 	for n, i := range out.Issues {

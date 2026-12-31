@@ -15,6 +15,7 @@ import (
 // that all files were updated. An incomplete report is never a passing gate.
 type Report struct {
 	Packages    int          `json:"packages"`
+	Targets     int          `json:"targets,omitempty"`
 	Fixed       []string     `json:"fixed"`
 	Diagnostics []Diagnostic `json:"diagnostics"`
 	Error       string       `json:"error,omitempty"`
@@ -22,7 +23,7 @@ type Report struct {
 
 // ExitCode returns 0 for a clean check, 1 for findings or 2 for failure.
 func (r Report) ExitCode() int {
-	if r.Error != "" || r.Packages == 0 {
+	if r.Error != "" || (r.Packages == 0 && r.Targets == 0) {
 		return 2
 	}
 	if len(r.Diagnostics) > 0 {

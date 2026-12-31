@@ -12,11 +12,11 @@ import (
 
 func TestParse(t *testing.T) {
 	for _, input := range []string{`{`, `null`, `{}`, `{"Issues":null}`, `{"Issues": [{}]}`, `{"Issues":[],"Report":{"Error":"failed"}}`} {
-		if _, err := parse([]byte(input)); err == nil {
+		if _, err := decode([]byte(input), nil); err == nil {
 			t.Errorf("accepted %s", input)
 		}
 	}
-	got, err := parse([]byte(`{"Issues":[{"FromLinter":"unused","Text":"unused func","Pos":{"Filename":"x.go","Line":4,"Column":6}}]}`))
+	got, err := decode([]byte(`{"Issues":[{"FromLinter":"unused","Text":"unused func","Pos":{"Filename":"x.go","Line":4,"Column":6}}]}`), nil)
 	if err != nil || len(got) != 1 || got[0] != (Finding{"unused", "unused func", "x.go", 4, 6}) {
 		t.Fatalf("%+v, %v", got, err)
 	}

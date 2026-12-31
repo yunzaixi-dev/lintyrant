@@ -34,7 +34,29 @@ missing imports, rewrite ignored errors, or apply arbitrary analyzer suggestions
 Writes are per file, not an all-or-nothing transaction. Run in a clean checkout;
 `-readonly` disables formatting writes, not Go tooling or cache activity.
 
-Exit status: **0** clean, **1** findings, **2** execution or input error.
+For existing trusted golangci-lint projects, use the separate source adapter:
+
+```sh
+lintyrant audit -config quality/go.yml -require govet,gocritic ./...
+lintyrant audit -json -vuln=. main.go     # defaults plus gofumpt, no fixes
+lintyrant fmt -config quality/go.yml -check
+lintyrant fmt -config quality/go.yml -- path/to/file.go
+lintyrant fmt -stdin < main.go             # gofumpt, no project config
+```
+
+These commands use `go run` with a pinned golangci-lint revision and may download
+modules. `audit` counts requested targets, not package variants. Use `-rules` to
+invalidate cached ruleguard results when a rule changes. `-fixture` and `-prefix`
+verify exact expected findings in a testdata file. `fmt` without a file list uses
+Git's tracked and non-ignored untracked Go files. Unlike native `check`, it uses
+the configured formatters in place, so review the config and work on a clean tree.
+
+For repository-specific import policies, `boundary.Check` uses `go list` and a
+caller-supplied `Allow(from, to string) bool` predicate. `TagSets` selects separate
+builds; `TestImports` adds white-box imports and `Transitive` checks production
+closure. Keep policy in the consuming module.
+
+Exit status for `check` and `audit`: **0** clean, **1** findings, **2** execution or input error.
 `-json` emits one report for a started check (`packages`, `fixed`, `diagnostics`,
 optional `error`). Positions refer to the post-format source for automatic checks.
 Argument parsing errors go to stderr. Distinct rules may flag the same expression.
