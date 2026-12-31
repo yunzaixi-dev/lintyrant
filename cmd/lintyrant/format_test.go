@@ -64,6 +64,21 @@ func TestFormatFiles(t *testing.T) {
 	}
 }
 
+func TestFormatExactPath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const name = "./-one file.go"
+	formatFixture(t, name, "package p\n")
+	if got, err := formatFiles(t.Context(), []string{name}); err != nil || !slices.Equal(got, []string{name}) {
+		t.Fatalf("explicit path: %q, %v", got, err)
+	}
+	if err := os.Link(name, "alias.go"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := formatFiles(t.Context(), []string{name}); err == nil || err.Error() != `multiple hard links to Go file: "./-one file.go"` {
+		t.Fatalf("hard link: %v", err)
+	}
+}
+
 func TestFormatRejectsUnsafePaths(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

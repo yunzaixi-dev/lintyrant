@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/uudashr/gocognit"
+	"github.com/yunzaixi-dev/lintyrant/boundary"
 	"golang.org/x/tools/go/analysis"
 )
 
@@ -22,10 +23,6 @@ func rule(name, doc string, check func(*analysis.Pass)) *analysis.Analyzer {
 	}
 }
 
-func within(path, prefix string) bool {
-	return path == prefix || strings.HasPrefix(path, prefix+"/")
-}
-
 // ForbidImport bans direct imports of path and its subpackages.
 func ForbidImport(path string) *analysis.Analyzer {
 	return rule(fmt.Sprintf("forbidimport_%x", path), "report forbidden imports", func(pass *analysis.Pass) {
@@ -36,7 +33,7 @@ func ForbidImport(path string) *analysis.Analyzer {
 // ForbidDependency bans direct imports from one package subtree into another.
 func ForbidDependency(from, to string) *analysis.Analyzer {
 	return rule(fmt.Sprintf("forbiddependency_%x_%x", from, to), "report forbidden dependencies", func(pass *analysis.Pass) {
-		if within(pass.Pkg.Path(), from) {
+		if boundary.Within(pass.Pkg.Path(), from) {
 			checkImports(pass, to, "forbidden dependency %q -> %q")
 		}
 	})
@@ -46,7 +43,7 @@ func checkImports(pass *analysis.Pass, prefix, format string) {
 	for _, file := range pass.Files {
 		for _, spec := range file.Imports {
 			target := pass.TypesInfo.PkgNameOf(spec).Imported().Path()
-			if within(target, prefix) {
+			if boundary.Within(target, prefix) {
 				pass.ReportRangef(spec.Path, format, pass.Pkg.Path(), target)
 			}
 		}

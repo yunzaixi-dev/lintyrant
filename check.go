@@ -69,7 +69,7 @@ func (r *Report) run(ctx context.Context, c Config) error {
 			return fmt.Errorf("golangci-lint: %w", err)
 		}
 		for _, d := range ds {
-			r.Diagnostics = append(r.Diagnostics, Diagnostic{"golangci/" + d.ID, relative(c.Dir, d.File), d.Line, d.Column, d.Message})
+			r.Diagnostics = append(r.Diagnostics, Diagnostic{"golangci/" + d.Rule, relative(c.Dir, d.File), d.Line, d.Column, d.Message})
 		}
 	}
 	return ctx.Err()

@@ -51,10 +51,16 @@ verify exact expected findings in a testdata file. `fmt` without a file list use
 Git's tracked and non-ignored untracked Go files. Unlike native `check`, it uses
 the configured formatters in place, so review the config and work on a clean tree.
 
+In Go, `audit.Project{Patterns: []string{"./..."}}.Run(ctx, dir, "")` runs the
+same configured audit without linking the strict analyzer suite. Pass a package
+pattern instead of `""` for vulnerability checks. Treat errors as incomplete
+runs, even if some diagnostics are returned.
+
 For repository-specific import policies, `boundary.Check` uses `go list` and a
 caller-supplied `Allow(from, to string) bool` predicate. `TagSets` selects separate
 builds; `TestImports` adds white-box imports and `Transitive` checks production
-closure. Keep policy in the consuming module.
+closure. `boundary.Local` gives the predicate paths relative to a package tree;
+`boundary.Under` tests multiple subtrees. Keep policy in the consuming module.
 
 Exit status for `check` and `audit`: **0** clean, **1** findings, **2** execution or input error.
 `-json` emits one report for a started check (`packages`, `fixed`, `diagnostics`,

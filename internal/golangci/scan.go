@@ -1,20 +1,30 @@
-// Package golangci runs a pinned golangci-lint without loading project configuration.
+// Package golangci runs a pinned golangci-lint with or without project configuration.
 package golangci
 
 import (
-	"bytes"
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
-	"strconv"
+	"path/filepath"
+	"slices"
 	"strings"
 )
 
 type Finding struct {
-	ID, Message, File string
-	Line, Column      int
+	Rule, Message, File string
+	Line, Column        int
+}
+
+// Command builds the pinned source tool with the caller's Go toolchain. Unlike
+// the prebuilt adapter it can handle newer compiler export data and project configs.
+func Command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "go", append([]string{"run", "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.1-0.20261220152440-931ba6c72c94"}, args...)...)
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false", "GOPACKAGESDRIVER=off")
+	return cmd
 }
 
 // Scan runs the default linters; an empty pattern list selects ./....
@@ -26,35 +36,78 @@ func Scan(ctx context.Context, dir string, patterns, tags []string, tests bool) 
 	if err != nil {
 		return nil, fmt.Errorf("golangci-lint %s: %w", version, err)
 	}
-	args := []string{
-		"run", "--no-config", "--fix=false", "--issues-exit-code=0",
-		"--output.json.path=stdout", "--show-stats=false", "--tests=" + strconv.FormatBool(tests),
-		"--max-issues-per-linter=0", "--max-same-issues=0", "--uniq-by-line=false",
-	}
+	cmd := exec.CommandContext(ctx, tool, "run", "--no-config", "--uniq-by-line=false",
+		fmt.Sprintf("--tests=%t", tests))
+	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false", "GOPACKAGESDRIVER=off")
 	if len(tags) > 0 {
-		args = append(args, "--build-tags="+strings.Join(tags, ","))
+		cmd.Args = append(cmd.Args, "--build-tags="+strings.Join(tags, ","))
 	}
-	if len(patterns) == 0 {
-		patterns = []string{"./..."}
-	}
-	args = append(args, "--")
-	cmd := exec.CommandContext(ctx, tool, append(args, patterns...)...)
-	cmd.Dir = dir
-	return execute(ctx, cmd, nil)
+	return Project{Patterns: patterns}.execute(ctx, dir, cmd)
 }
 
-func execute(ctx context.Context, cmd *exec.Cmd, required []string) ([]Finding, error) {
-	cmd.Env = append(os.Environ(), "GOFLAGS=-buildvcs=false", "GOPACKAGESDRIVER=off")
-	var stderr bytes.Buffer
+// Project runs a trusted repository config, optionally checking a ruleguard
+// fixture. Only exact matches inside a testdata package may be consumed.
+type Project struct {
+	Config, Rules, Fixture, Prefix string
+	Require, Patterns              []string
+}
+
+func (p Project) Scan(ctx context.Context, dir string) ([]Finding, error) {
+	if p.Config == "" {
+		file, err := os.CreateTemp("", "lintyrant-*.yml")
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = os.Remove(file.Name()) }()
+		_, err = file.WriteString("version: '2'\nformatters:\n  enable: [gofumpt]\nrun:\n  relative-path-mode: gomod\n  modules-download-mode: readonly\n")
+		if err := cmp.Or(err, file.Close()); err != nil {
+			return nil, err
+		}
+		p.Config = file.Name()
+	}
+	cmd := Command(ctx, "run", "--output.text.path="+os.DevNull, "--modules-download-mode=readonly", "--config", p.Config)
+	if p.Rules != "" {
+		// golangci-lint keys its cache by config, not by the content at a rule path.
+		data, err := os.ReadFile(filepath.Join(dir, p.Rules))
+		if err != nil {
+			return nil, err
+		}
+		cmd.Args = append(cmd.Args, fmt.Sprintf("--build-tags=rules_%x", sha256.Sum256(data)))
+	}
+	return p.execute(ctx, dir, cmd)
+}
+
+func (p Project) execute(ctx context.Context, dir string, cmd *exec.Cmd) ([]Finding, error) {
+	cmd.Dir = dir
+	cmd.Args = append(cmd.Args, "--fix=false", "--issues-exit-code=0", "--output.json.path=stdout",
+		"--show-stats=false", "--max-issues-per-linter=0", "--max-same-issues=0", "--")
+	if len(p.Patterns) == 0 {
+		p.Patterns = []string{"./..."}
+	}
+	cmd.Args = append(cmd.Args, p.Patterns...)
+	if p.Fixture != "" {
+		if !filepath.IsLocal(p.Fixture) || filepath.Clean(p.Fixture) != p.Fixture ||
+			!slices.Contains(strings.Split(filepath.ToSlash(p.Fixture), "/"), "testdata") || p.Prefix == "" {
+			return nil, fmt.Errorf("expected local testdata fixture and diagnostic prefix")
+		}
+		cmd.Args = append(cmd.Args, "./"+filepath.ToSlash(filepath.Dir(p.Fixture)))
+	} else if p.Prefix != "" {
+		return nil, fmt.Errorf("missing fixture")
+	}
+	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	data, err := cmd.Output()
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if err != nil {
 		return nil, fmt.Errorf("golangci-lint: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	return decode(data, required)
+	ds, err := decode(data, p.Require)
+	if err == nil && p.Fixture != "" {
+		return verifyCases(dir, p.Fixture, p.Prefix, ds)
+	}
+	return ds, err
 }
 
 func decode(data []byte, required []string) ([]Finding, error) {
@@ -100,4 +153,34 @@ func decode(data []byte, required []string) ([]Finding, error) {
 		findings = append(findings, Finding{i.FromLinter, i.Text, i.Pos.Filename, i.Pos.Line, i.Pos.Column})
 	}
 	return findings, nil
+}
+
+func verifyCases(dir, path, prefix string, ds []Finding) ([]Finding, error) {
+	data, err := os.ReadFile(filepath.Join(dir, path))
+	if err != nil {
+		return nil, err
+	}
+	var expected, got []string
+	for i, line := range strings.Split(string(data), "\n") {
+		if _, want, ok := strings.Cut(line, "// want "); ok {
+			expected = append(expected, fmt.Sprintf("%d:%s%s", i+1, prefix, strings.TrimSpace(want)))
+		}
+	}
+	if len(expected) == 0 {
+		return nil, fmt.Errorf("%s: no // want annotations", path)
+	}
+	var rest []Finding
+	for _, d := range ds {
+		if filepath.Clean(d.File) == path {
+			got = append(got, fmt.Sprintf("%d:%s:%s", d.Line, d.Rule, d.Message))
+		} else {
+			rest = append(rest, d)
+		}
+	}
+	slices.Sort(expected)
+	slices.Sort(got)
+	if !slices.Equal(expected, got) {
+		return nil, fmt.Errorf("%s: expected %q; got %q", path, expected, got)
+	}
+	return rest, nil
 }

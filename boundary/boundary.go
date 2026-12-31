@@ -6,12 +6,28 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
 // Within reports whether path names prefix or one of its subpackages.
 func Within(path, prefix string) bool {
 	return path == prefix || strings.HasPrefix(path, prefix+"/")
+}
+
+// Under matches any of the given package trees.
+func Under(path string, roots ...string) bool {
+	return slices.ContainsFunc(roots, func(root string) bool { return Within(path, root) })
+}
+
+// Local checks imports below root/ using relative package names. Importers
+// outside root/ cannot reach below it. Other imports, including root itself, pass.
+func Local(root string, allow func(from, to string) bool) func(string, string) bool {
+	return func(from, to string) bool {
+		dep, local := strings.CutPrefix(to, root+"/")
+		pkg, inside := strings.CutPrefix(from, root+"/")
+		return !local || (inside && allow(pkg, dep))
+	}
 }
 
 // Config selects the packages and import policy for Check.

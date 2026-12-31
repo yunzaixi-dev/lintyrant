@@ -56,17 +56,25 @@ func run(ctx context.Context, args []string, out, logs io.Writer) int {
 	flags.IntVar(&cfg.DuplicateTokens, "duplicate-tokens", 0, "report identical function bodies at or above this token count")
 	addRules(flags, &cfg)
 	if err := flags.Parse(args[1:]); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
+		return parseExit(err)
 	}
 	if *tags != "" {
 		cfg.Tags = strings.Split(*tags, ",")
 	}
 	cfg.Patterns = flags.Args()
 	report, _ := lintyrant.Check(ctx, cfg) // Report includes the execution error.
-	if err := render(out, report, *asJSON); err != nil {
+	return finish(out, logs, report, *asJSON)
+}
+
+func parseExit(err error) int {
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	return 2
+}
+
+func finish(out, logs io.Writer, report lintyrant.Report, asJSON bool) int {
+	if err := render(out, report, asJSON); err != nil {
 		_, _ = fmt.Fprintln(logs, err)
 		return 2
 	}

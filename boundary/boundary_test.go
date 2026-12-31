@@ -107,3 +107,12 @@ func TestWithin(t *testing.T) {
 		t.Fatal("expected an exact package path or descendant only")
 	}
 }
+
+func TestLocal(t *testing.T) {
+	permit := boundary.Local("example.org/m", func(from, to string) bool {
+		return boundary.Under(from, "api", "web") && !boundary.Under(to, "db", "internal/secrets")
+	})
+	if !permit("example.org/m/api/handler", "example.org/m/dbx") || !permit("example.org/m/core", "example.org/m2/db") || permit("example.org/m/web", "example.org/m/internal/secrets/data") || permit("example.org/m/web2", "example.org/m/pkg") {
+		t.Fatal("policy must receive module-relative paths without matching siblings")
+	}
+}

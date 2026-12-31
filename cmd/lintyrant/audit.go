@@ -2,15 +2,12 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"strings"
 
 	"github.com/yunzaixi-dev/lintyrant"
-	"github.com/yunzaixi-dev/lintyrant/internal/golangci"
-	"github.com/yunzaixi-dev/lintyrant/internal/vulns"
+	"github.com/yunzaixi-dev/lintyrant/audit"
 )
 
 // audit preserves an existing golangci-lint policy. Unlike check it never
@@ -18,7 +15,7 @@ import (
 func runAudit(ctx context.Context, args []string, out, logs io.Writer) int {
 	fs := flag.NewFlagSet("lintyrant audit", flag.ContinueOnError)
 	fs.SetOutput(logs)
-	var p golangci.Project
+	var p audit.Project
 	fs.StringVar(&p.Config, "config", "", "trusted golangci-lint config (default: standard plus gofumpt)")
 	fs.StringVar(&p.Rules, "rules", "", "rule source to include in the cache key")
 	fs.StringVar(&p.Fixture, "fixture", "", "Go file under testdata with // want annotations")
@@ -27,41 +24,25 @@ func runAudit(ctx context.Context, args []string, out, logs io.Writer) int {
 	vuln := fs.String("vuln", "", "also check reachable vulnerabilities in this package pattern")
 	asJSON := fs.Bool("json", false, "emit JSON")
 	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
+		return parseExit(err)
 	}
 	p.Patterns = fs.Args()
 	if *require != "" {
 		p.Require = strings.Split(*require, ",")
 	}
-	report := lintyrant.Report{Diagnostics: []lintyrant.Diagnostic{}, Fixed: []string{}}
-	issues, err := p.Scan(ctx, ".")
-	for _, i := range issues {
-		report.Diagnostics = append(report.Diagnostics, lintyrant.Diagnostic{Rule: i.ID, File: i.File, Line: i.Line, Column: i.Column, Message: i.Message})
-	}
-	if *vuln != "" {
-		findings, e := vulns.Scan(ctx, ".", "", []string{*vuln}, nil, false)
-		err = errors.Join(err, e)
-		for _, f := range findings {
-			report.Diagnostics = append(report.Diagnostics, lintyrant.Diagnostic{Rule: "govulncheck", File: "go.mod", Message: f.ID + " " + f.SinkModule + " " + f.Function})
-		}
-	}
-	if err != nil {
-		report.Error = err.Error()
-	}
-	// Count requested targets, not unknown go/packages variants.
-	report.Targets = max(1, len(p.Patterns))
+	issues, err := p.Run(ctx, ".", *vuln)
+	report := lintyrant.Report{Targets: max(1, fs.NArg()), Diagnostics: make([]lintyrant.Diagnostic, 0, len(issues)), Fixed: []string{}}
 	if p.Fixture != "" {
 		report.Targets++
 	}
 	if *vuln != "" {
 		report.Targets++
 	}
-	if err := render(out, report, *asJSON); err != nil {
-		_, _ = fmt.Fprintln(logs, err)
-		return 2
+	for _, d := range issues {
+		report.Diagnostics = append(report.Diagnostics, lintyrant.Diagnostic{Rule: d.Rule, File: d.File, Line: d.Line, Column: d.Column, Message: d.Message})
 	}
-	return report.ExitCode()
+	if err != nil {
+		report.Error = err.Error()
+	}
+	return finish(out, logs, report, *asJSON)
 }

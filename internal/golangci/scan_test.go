@@ -79,7 +79,7 @@ func TestScanIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].ID != "unused" || got[0].File != "tagged.go" || got[0].Message == "" || got[0].Line != 4 || got[0].Column != 6 {
+	if len(got) != 1 || got[0].Rule != "unused" || got[0].File != "tagged.go" || got[0].Message == "" || got[0].Line != 4 || got[0].Column != 6 {
 		t.Fatalf("unexpected findings: %+v", got)
 	}
 	got, err = Scan(t.Context(), dir, nil, nil, false)
